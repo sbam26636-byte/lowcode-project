@@ -3,5 +3,14 @@
 {% block content %}
   <h1>Clinic test results and appointments</h1>
   <p class="text-secondary">Course prototype. Use fictional data only.</p>
-  <a class="btn btn-primary" href="{{ url_for('login') }}">Sign in</a>
+
+  {% if session.get("user_id") %}
+    <p>Signed in as {{ session["full_name"] }} ({{ session["role"] }}).</p>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="form_token" value="{{ form_token }}">
+      <button type="submit" class="btn btn-outline-primary">Sign out</button>
+    </form>
+  {% else %}
+    <a class="btn btn-primary" href="{{ url_for('login') }}">Sign in</a>
+  {% endif %}
 {% endblock %}

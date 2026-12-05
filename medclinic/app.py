@@ -1,25 +1,68 @@
 from pathlib import Path
+from secrets import compare_digest, token_hex
 
-from flask import Flask, render_template
+from flask import Flask, abort, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash
 
 import db
 
 
 def create_app(test_config=None):
     app = Flask(__name__)
-    app.config.from_mapping(DATABASE=Path(app.instance_path) / "medclinic.sqlite3")
+    app.config.from_mapping(
+        DATABASE=Path(app.instance_path) / "medclinic.sqlite3",
+        SECRET_KEY=token_hex(32),
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
     if test_config is not None:
         app.config.update(test_config)
 
     db.init_app(app)
 
+    def form_token():
+        return session.setdefault("form_token", token_hex(32))
+
+    def check_form_token():
+        expected = session.get("form_token", "")
+        submitted = request.form.get("form_token", "")
+        if not expected or not compare_digest(expected.encode(), submitted.encode()):
+            abort(400)
+
     @app.get("/")
     def home():
-        return render_template("index.html")
+        return render_template("index.html", form_token=form_token())
 
-    @app.get("/login")
+    @app.route("/login", methods=["GET", "POST"])
     def login():
-        return render_template("login.html")
+        if request.method == "POST":
+            check_form_token()
+            email = request.form.get("email", "").strip()
+            password = request.form.get("password", "")
+            user = db.get_db().execute(
+                "SELECT id, full_name, password_hash, role FROM users WHERE email = ?",
+                (email,),
+            ).fetchone()
+
+            if user is None or not check_password_hash(user["password_hash"], password):
+                return render_template(
+                    "login.html",
+                    form_token=form_token(),
+                    error="Invalid email address or password.",
+                ), 401
+
+            session.clear()
+            session["user_id"] = user["id"]
+            session["full_name"] = user["full_name"]
+            session["role"] = user["role"]
+            return redirect(url_for("home"))
+
+        return render_template("login.html", form_token=form_token())
+
+    @app.post("/logout")
+    def logout():
+        check_form_token()
+        session.clear()
+        return redirect(url_for("home"))
 
     return app
 
