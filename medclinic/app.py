@@ -38,6 +38,7 @@ def create_app(test_config=None):
             check_form_token()
             email = request.form.get("email", "").strip()
             password = request.form.get("password", "")
+
             user = db.get_db().execute(
                 "SELECT id, full_name, password_hash, role FROM users WHERE email = ?",
                 (email,),
@@ -63,6 +64,16 @@ def create_app(test_config=None):
         check_form_token()
         session.clear()
         return redirect(url_for("home"))
+
+    @app.get("/lab")
+    def lab_dashboard():
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+
+        if session.get("role") != "lab":
+            abort(403)
+
+        return render_template("lab.html")
 
     return app
 
