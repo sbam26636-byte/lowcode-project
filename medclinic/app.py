@@ -17,6 +17,10 @@ def create_app(test_config=None):
     def home():
         return render_template("index.html")
 
+    @app.get("/login")
+    def login():
+        return render_template("login.html")
+
     return app
 
 
