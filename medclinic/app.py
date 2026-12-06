@@ -39,6 +39,7 @@ def create_app(test_config=None):
             check_form_token()
             email = request.form.get("email", "").strip()
             password = request.form.get("password", "")
+
             user = db.get_db().execute(
                 "SELECT id, full_name, password_hash, role FROM users WHERE email = ?",
                 (email,),
@@ -112,7 +113,7 @@ def create_app(test_config=None):
 
         tests = database.execute(
             """
-            SELECT tests.test_name, tests.date_performed, tests.status,
+            SELECT tests.id, tests.test_name, tests.date_performed, tests.status,
                    users.full_name AS patient_name
             FROM tests
             JOIN users ON users.id = tests.patient_id
@@ -126,6 +127,60 @@ def create_app(test_config=None):
             tests=tests,
             form_token=form_token(),
             error=error,
+        )
+
+    @app.route("/lab/tests/<int:test_id>/report", methods=["GET", "POST"])
+    def edit_report(test_id):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+
+        if session.get("role") != "lab":
+            abort(403)
+
+        database = db.get_db()
+        test = database.execute(
+            """
+            SELECT id, test_name, test_type, result_text, status
+            FROM tests
+            WHERE id = ?
+            """,
+            (test_id,),
+        ).fetchone()
+
+        if test is None:
+            abort(404)
+
+        if request.method == "POST":
+            check_form_token()
+            result_text = request.form.get("result_text", "").strip()
+
+            with database:
+                database.execute(
+                    """
+                    UPDATE tests
+                    SET result_text = ?,
+                        status = CASE
+                            WHEN ? <> '' AND (
+                                test_type = 'blood' OR (
+                                    test_type = 'imaging' AND EXISTS (
+                                        SELECT 1 FROM test_images
+                                        WHERE test_images.test_id = tests.id
+                                    )
+                                )
+                            ) THEN 'complete'
+                            ELSE 'pending'
+                        END
+                    WHERE id = ? AND status IN ('pending', 'complete')
+                    """,
+                    (result_text, result_text, test_id),
+                )
+
+            return redirect(url_for("lab_dashboard"))
+
+        return render_template(
+            "edit_report.html",
+            test=test,
+            form_token=form_token(),
         )
 
     return app

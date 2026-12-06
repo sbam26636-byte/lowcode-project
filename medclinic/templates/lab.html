@@ -41,8 +41,14 @@
 
   <h2 class="h4 mt-5">Registered tests</h2>
   {% for test in tests %}
-    <p>{{ test['patient_name'] }} · {{ test['test_name'] }} ·
-       {{ test['date_performed'] }} · <strong>{{ test['status'] | capitalize }}</strong></p>
+    <div class="mb-3">
+      <p class="mb-1">
+        {{ test['patient_name'] }} · {{ test['test_name'] }} ·
+        {{ test['date_performed'] }} ·
+        <strong>{{ test['status'] | capitalize }}</strong>
+      </p>
+      <a href="{{ url_for('edit_report', test_id=test['id']) }}">Open report</a>
+    </div>
   {% else %}
     <p class="text-secondary">No tests registered yet.</p>
   {% endfor %}
