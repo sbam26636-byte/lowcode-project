@@ -3,7 +3,16 @@ from io import BytesIO
 from pathlib import Path
 from secrets import compare_digest, token_hex
 
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from PIL import Image, UnidentifiedImageError
 from werkzeug.security import check_password_hash
 
@@ -23,7 +32,9 @@ def create_app(test_config=None):
     db.init_app(app)
 
     def form_token():
-        return session.setdefault("form_token", token_hex(32))
+        if "form_token" not in session:
+            session["form_token"] = token_hex(32)
+        return session["form_token"]
 
     def check_form_token():
         expected = session.get("form_token", "")
@@ -179,10 +190,87 @@ def create_app(test_config=None):
 
             return redirect(url_for("lab_dashboard"))
 
+        images = database.execute(
+            """
+            SELECT id, original_filename
+            FROM test_images
+            WHERE test_id = ?
+            ORDER BY id
+            """,
+            (test_id,),
+        ).fetchall()
+
         return render_template(
             "edit_report.html",
             test=test,
             form_token=form_token(),
+            images=images,
+        )
+
+    @app.post("/lab/tests/<int:test_id>/release")
+    def release_test(test_id):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+
+        if session.get("role") != "lab":
+            abort(403)
+
+        check_form_token()
+        database = db.get_db()
+
+        with database:
+            updated = database.execute(
+                """
+                UPDATE tests
+                SET status = 'available', available_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                  AND status = 'complete'
+                  AND TRIM(COALESCE(result_text, '')) <> ''
+                  AND (
+                      test_type = 'blood' OR (
+                          test_type = 'imaging' AND EXISTS (
+                              SELECT 1 FROM test_images
+                              WHERE test_images.test_id = tests.id
+                          )
+                      )
+                  )
+                """,
+                (test_id,),
+            )
+
+            if updated.rowcount == 0:
+                test = database.execute(
+                    "SELECT status FROM tests WHERE id = ?",
+                    (test_id,),
+                ).fetchone()
+
+                if test is None:
+                    abort(404)
+
+                if test["status"] != "available":
+                    abort(409, description="Only complete tests can be marked as available.")
+
+        return redirect(url_for("edit_report", test_id=test_id))
+
+    @app.get("/lab/test-images/<int:image_id>")
+    def view_test_image(image_id):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+
+        if session.get("role") != "lab":
+            abort(403)
+
+        image = db.get_db().execute(
+            "SELECT file_path FROM test_images WHERE id = ?",
+            (image_id,),
+        ).fetchone()
+
+        if image is None:
+            abort(404)
+
+        return send_from_directory(
+            Path(app.instance_path) / "test_images",
+            image["file_path"],
         )
 
     @app.post("/lab/tests/<int:test_id>/image")
