@@ -1,8 +1,10 @@
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from secrets import compare_digest, token_hex
 
 from flask import Flask, abort, redirect, render_template, request, session, url_for
+from PIL import Image, UnidentifiedImageError
 from werkzeug.security import check_password_hash
 
 import db
@@ -182,6 +184,79 @@ def create_app(test_config=None):
             test=test,
             form_token=form_token(),
         )
+
+    @app.post("/lab/tests/<int:test_id>/image")
+    def upload_test_image(test_id):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+
+        if session.get("role") != "lab":
+            abort(403)
+
+        check_form_token()
+
+        database = db.get_db()
+        test = database.execute(
+            "SELECT test_type, status FROM tests WHERE id = ?",
+            (test_id,),
+        ).fetchone()
+
+        if test is None:
+            abort(404)
+
+        if test["test_type"] != "imaging" or test["status"] not in {"pending", "complete"}:
+            abort(409, description="This exam cannot accept an image.")
+
+        upload = request.files.get("image")
+        if upload is None or not upload.filename:
+            abort(400, description="Choose a PNG or JPEG image.")
+
+        max_size = 5 * 1024 * 1024
+        contents = upload.stream.read(max_size + 1)
+        if len(contents) > max_size:
+            abort(413, description="The image must be 5 MB or smaller.")
+
+        try:
+            with Image.open(BytesIO(contents), formats=["PNG", "JPEG"]) as image:
+                extension = {"PNG": ".png", "JPEG": ".jpg"}[image.format]
+                image.verify()
+        except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError):
+            abort(400, description="Choose a valid PNG or JPEG image.")
+
+        image_folder = Path(app.instance_path) / "test_images"
+        image_folder.mkdir(parents=True, exist_ok=True)
+        image_path = image_folder / f"{token_hex(16)}{extension}"
+
+        try:
+            with database:
+                updated = database.execute(
+                    """
+                    UPDATE tests
+                    SET status = CASE
+                        WHEN TRIM(COALESCE(result_text, '')) <> '' THEN 'complete'
+                        ELSE 'pending'
+                    END
+                    WHERE id = ? AND test_type = 'imaging'
+                      AND status IN ('pending', 'complete')
+                    """,
+                    (test_id,),
+                )
+                if updated.rowcount != 1:
+                    abort(409, description="This exam cannot accept an image.")
+
+                image_path.write_bytes(contents)
+                database.execute(
+                    """
+                    INSERT INTO test_images (test_id, file_path, original_filename)
+                    VALUES (?, ?, ?)
+                    """,
+                    (test_id, image_path.name, upload.filename),
+                )
+        except Exception:
+            image_path.unlink(missing_ok=True)
+            raise
+
+        return redirect(url_for("edit_report", test_id=test_id))
 
     return app
 

@@ -14,11 +14,28 @@
 
     <form method="post" action="{{ url_for('edit_report', test_id=test['id']) }}">
       <input type="hidden" name="form_token" value="{{ form_token }}">
+
       <label for="result_text" class="form-label">Report text</label>
       <textarea id="result_text" name="result_text" class="form-control mb-3"
                 rows="5">{{ test['result_text'] or '' }}</textarea>
+
       <button type="submit" class="btn btn-primary">Save report</button>
     </form>
+
+    {% if test['test_type'] == 'imaging' %}
+      <form class="mt-4"
+            method="post"
+            enctype="multipart/form-data"
+            action="{{ url_for('upload_test_image', test_id=test['id']) }}">
+        <input type="hidden" name="form_token" value="{{ form_token }}">
+
+        <label for="image" class="form-label">Sample image</label>
+        <input id="image" name="image" type="file"
+               class="form-control mb-3" accept="image/png,image/jpeg" required>
+
+        <button type="submit" class="btn btn-primary">Upload image</button>
+      </form>
+    {% endif %}
   {% endif %}
 
   <a class="d-inline-block mt-3" href="{{ url_for('lab_dashboard') }}">Back to Laboratory</a>
